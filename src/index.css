@@ -1,0 +1,123 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/onest';
+@import '@fontsource-variable/jetbrains-mono';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Colour is a name here. A thread keeps its colour in the ring, the code and the
+   timeline, and an item keeps the colour of the producer that pushed it. */
+:root {
+  --stage: #ffffff;
+  --panel: #eff2f8;
+  --raised: #ffffff;
+  --ink: #12182b;
+  --muted: #505a75;
+  --line: #ccd3e2;
+  --rail: #1c45c4;
+  --rail-hover: #2f58d6;
+  --blue: #1c45c4;
+  --on-blue: #ffffff;
+  --red: #d13a25;
+  --on-red: #ffffff;
+  --yellow: #f7be16;
+  --on-yellow: #1d1600;
+  /* Yellow is too light for thin lines on white, so lines use a darker one. */
+  --yellow-line: #946800;
+  --green: #0b7a5b;
+  --on-green: #ffffff;
+  color-scheme: light;
+}
+.dark {
+  --stage: #0f1424;
+  --panel: #171e33;
+  --raised: #222b45;
+  --ink: #edf0f9;
+  --muted: #a6b0cb;
+  --line: #37425f;
+  --rail: #1b3c9f;
+  --rail-hover: #2b4fba;
+  --blue: #7d9dff;
+  --on-blue: #0b1230;
+  --red: #ff7f69;
+  --on-red: #2c0802;
+  --yellow: #fbcb3c;
+  --on-yellow: #1d1600;
+  --yellow-line: #fbcb3c;
+  --green: #4fcfa4;
+  --on-green: #02251a;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: 'Onest Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --color-stage: var(--stage);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-rail: var(--rail);
+  --color-rail-hover: var(--rail-hover);
+  --color-blue: var(--blue);
+  --color-on-blue: var(--on-blue);
+  --color-red: var(--red);
+  --color-on-red: var(--on-red);
+  --color-yellow: var(--yellow);
+  --color-on-yellow: var(--on-yellow);
+  --color-green: var(--green);
+  --color-on-green: var(--on-green);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-stage font-sans text-ink antialiased;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+  ::selection {
+    background: var(--yellow);
+    color: var(--on-yellow);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+  .on-rail :focus-visible,
+  .on-rail:focus-visible {
+    outline-color: #fff;
+  }
+  svg [role='button']:focus {
+    outline: none;
+  }
+  button:not(:disabled),
+  [role='button'] {
+    cursor: pointer;
+  }
+  input {
+    caret-color: var(--red);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+}
+
+/* The mark of a broken invariant. It is a pattern, so it does not rely on colour. */
+.hatch {
+  background-image: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
