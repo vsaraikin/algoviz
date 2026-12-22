@@ -1,3 +1,4 @@
+import type { Ends } from './view';
 import {
   clampToWorld,
   clampWeight,
@@ -25,10 +26,12 @@ export type EditorAction =
   | { type: 'add-node'; x: number; y: number }
   /** A drag is many moves but one undo step: only the first move is `begin`. */
   | { type: 'move-node'; id: NodeId; x: number; y: number; begin: boolean }
-  | { type: 'remove-node'; id: NodeId }
+  /** The ends a page uses can't be removed. An end it doesn't use moves to another node. */
+  | { type: 'remove-node'; id: NodeId; ends?: Ends }
   | { type: 'connect'; from: NodeId; to: NodeId }
   | { type: 'set-weight'; from: NodeId; to: NodeId; w: number }
   | { type: 'remove-edge'; from: NodeId; to: NodeId }
+  | { type: 'reverse-edge'; from: NodeId; to: NodeId }
   | { type: 'set-directed'; directed: boolean }
   | { type: 'set-start'; id: NodeId }
   | { type: 'set-finish'; id: NodeId }
@@ -66,6 +69,22 @@ export function freeSpot(g: Graph): { x: number; y: number } {
   return best;
 }
 
+/** The same graph with or without arrows. A→B and B→A become one edge, and the first one stays. */
+export function withDirected(graph: Graph, directed: boolean): Graph {
+  if (graph.directed === directed) return graph;
+  const edges = directed
+    ? graph.edges
+    : graph.edges.filter(
+        (e, i) => !graph.edges.slice(0, i).some((o) => o.from === e.to && o.to === e.from),
+      );
+  return { ...graph, directed, edges };
+}
+
+/** The nodes a page needs to keep: its start, its finish, or neither. */
+export function lockedEnds(doc: Doc, ends: Ends = 'both'): NodeId[] {
+  return ends === 'both' ? [doc.from, doc.to] : ends === 'start' ? [doc.from] : [];
+}
+
 function edit(doc: Doc, action: EditorAction): Doc {
   const { graph } = doc;
   const withGraph = (patch: Partial<Graph>): Doc => ({ ...doc, graph: { ...graph, ...patch } });
@@ -83,12 +102,19 @@ function edit(doc: Doc, action: EditorAction): Doc {
           n.id === action.id ? { id: n.id, ...clampToWorld(action.x, action.y) } : n,
         ),
       });
-    case 'remove-node':
-      if (action.id === doc.from || action.id === doc.to) return doc;
-      return withGraph({
-        nodes: graph.nodes.filter((n) => n.id !== action.id),
-        edges: graph.edges.filter((e) => e.from !== action.id && e.to !== action.id),
-      });
+    case 'remove-node': {
+      if (lockedEnds(doc, action.ends).includes(action.id) || graph.nodes.length < 2) return doc;
+      const nodes = graph.nodes.filter((n) => n.id !== action.id);
+      return {
+        graph: {
+          ...graph,
+          nodes,
+          edges: graph.edges.filter((e) => e.from !== action.id && e.to !== action.id),
+        },
+        from: doc.from === action.id ? nodes[0].id : doc.from,
+        to: doc.to === action.id ? nodes[nodes.length - 1].id : doc.to,
+      };
+    }
     case 'connect': {
       const { from, to } = action;
       if (from === to || findEdge(graph, from, to)) return doc;
@@ -104,15 +130,16 @@ function edit(doc: Doc, action: EditorAction): Doc {
       const target = findEdge(graph, action.from, action.to);
       return target ? withGraph({ edges: graph.edges.filter((e) => e !== target) }) : doc;
     }
+    case 'reverse-edge': {
+      const target = findEdge(graph, action.from, action.to);
+      if (!target || !graph.directed || findEdge(graph, target.to, target.from)) return doc;
+      return withGraph({
+        edges: graph.edges.map((e) => (e === target ? { ...e, from: e.to, to: e.from } : e)),
+      });
+    }
     case 'set-directed': {
       if (graph.directed === action.directed) return doc;
-      // A→B and B→A are one edge once arrows are gone. The first one stays.
-      const edges = action.directed
-        ? graph.edges
-        : graph.edges.filter(
-            (e, i) => !graph.edges.slice(0, i).some((o) => o.from === e.to && o.to === e.from),
-          );
-      return withGraph({ directed: action.directed, edges });
+      return { ...doc, graph: withDirected(graph, action.directed) };
     }
     case 'set-start':
       return { ...doc, from: action.id };

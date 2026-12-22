@@ -1,5 +1,6 @@
+import { replayWith, stepWith, type Machine } from '@/engine/concurrency/sim';
 import { cloneCache, newCache } from './cache';
-import type { Program, QueueState, QueueStep, QueueVariant } from './types';
+import type { OpKind, Outcome, Program, QueueState, QueueStep, QueueVariant } from './types';
 
 export function initialState(v: QueueVariant): QueueState {
   const n = v.threads.length;
@@ -38,23 +39,15 @@ export const programOf = (v: QueueVariant, thread: number): Program =>
 export const nextInstruction = (v: QueueVariant, s: QueueState, thread: number) =>
   programOf(v, thread).instructions[s.threads[thread].pc];
 
+/** The queue as a generic machine, so it shares the stepping and checking code. */
+export const machineOf = (v: QueueVariant): Machine<QueueState, OpKind, Outcome['touched']> => ({
+  programOf: (thread) => programOf(v, thread),
+  clone: cloneState,
+});
+
 /** Lets one thread do exactly one operation on shared memory. Never mutates its input. */
-export function stepThread(v: QueueVariant, s: QueueState, thread: number): QueueStep {
-  const draft = cloneState(s);
-  const instruction = nextInstruction(v, s, thread);
-  const outcome = instruction.run(draft, thread);
-  draft.threads[thread].pc = outcome.goto;
-  const violation = draft.violations.length > s.violations.length ? draft.violations.at(-1)! : null;
-  return {
-    thread,
-    kind: violation ? 'bug' : outcome.kind,
-    note: violation ? violation.text : outcome.note,
-    lines: outcome.lines ?? instruction.lines,
-    touched: outcome.touched,
-    violation,
-    state: draft,
-  };
-}
+export const stepThread = (v: QueueVariant, s: QueueState, thread: number): QueueStep =>
+  stepWith(machineOf(v), s, thread);
 
 export const firstStep = (v: QueueVariant): QueueStep => ({
   thread: null,
@@ -67,8 +60,5 @@ export const firstStep = (v: QueueVariant): QueueStep => ({
 });
 
 /** Replays a schedule: a list of thread numbers, one per operation. */
-export function replay(v: QueueVariant, schedule: readonly number[]): QueueStep[] {
-  const steps = [firstStep(v)];
-  for (const t of schedule) steps.push(stepThread(v, steps.at(-1)!.state, t));
-  return steps;
-}
+export const replay = (v: QueueVariant, schedule: readonly number[]): QueueStep[] =>
+  replayWith(machineOf(v), firstStep(v), schedule);

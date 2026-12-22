@@ -1,6 +1,5 @@
 import { motion } from 'motion/react';
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
-import type { DijkstraStep } from '@/engine/graph/dijkstra';
 import {
   edgeId,
   findEdge,
@@ -12,6 +11,7 @@ import {
 import { useMediaQuery } from '@/lib/useMediaQuery';
 import type { Doc, EditorAction } from './editor';
 import { DOWN, freeAngle, UP } from './labels';
+import type { CanvasView, EdgeLook, Ends, NodeLook } from './view';
 
 export type Tool = 'move' | 'node' | 'edge';
 /** A connection being made: one end is chosen, the other is not. */
@@ -21,7 +21,13 @@ export type Selection =
 
 interface Props {
   doc: Doc;
-  step: DijkstraStep;
+  view: CanvasView;
+  /** What each node look means on this page, for screen readers. */
+  lookNames: Record<NodeLook, string>;
+  /** What the number next to a node is, for screen readers. */
+  labelName: string;
+  ends: Ends;
+  weighted: boolean;
   tool: Tool;
   selection: Selection;
   onSelect: (s: Selection) => void;
@@ -31,22 +37,121 @@ interface Props {
 }
 
 const R = 27;
-const formatDistance = (d: number) => (d === Infinity ? '∞' : d < 0 ? `−${-d}` : String(d));
-
-type NodeLook = 'unseen' | 'queued' | 'done' | 'current';
+const formatWeight = (d: number) => (d < 0 ? `−${-d}` : String(d));
 
 const LOOK: Record<NodeLook, { fill: string; text: string; stroke: string }> = {
   unseen: { fill: 'var(--stage)', text: 'var(--ink)', stroke: 'var(--muted)' },
   queued: { fill: 'var(--yellow)', text: 'var(--on-yellow)', stroke: 'var(--yellow-line)' },
   done: { fill: 'var(--blue)', text: 'var(--on-blue)', stroke: 'var(--blue)' },
   current: { fill: 'var(--red)', text: 'var(--on-red)', stroke: 'var(--red)' },
+  cycle: { fill: 'var(--ink)', text: 'var(--stage)', stroke: 'var(--ink)' },
 };
-const LOOK_NAME: Record<NodeLook, string> = {
-  unseen: 'not reached yet',
-  queued: 'in the heap',
-  done: 'finished',
-  current: 'being processed',
+
+type MarkerColor = 'muted' | 'ink' | 'red' | 'blue' | 'yellow-line';
+const MARKERS: MarkerColor[] = ['muted', 'ink', 'red', 'blue', 'yellow-line'];
+
+const EDGE: Record<EdgeLook, { color: MarkerColor; width: number; dash?: string }> = {
+  plain: { color: 'muted', width: 2 },
+  tree: { color: 'blue', width: 4 },
+  looking: { color: 'red', width: 6, dash: '14 7' },
+  path: { color: 'red', width: 8 },
+  back: { color: 'yellow-line', width: 5, dash: '1 10' },
+  faded: { color: 'muted', width: 2, dash: '3 7' },
+  cycle: { color: 'ink', width: 9 },
 };
+
+/** The marks that stand for a node look: a dashed inner ring, a solid one, or hatching. */
+function NodeMarks({ look, r }: { look: NodeLook; r: number }) {
+  const { text } = LOOK[look];
+  if (look === 'queued')
+    return <circle r={r - 5} fill="none" stroke={text} strokeWidth={1.5} strokeDasharray="4 4" />;
+  if (look === 'done') return <circle r={r - 5} fill="none" stroke={text} strokeWidth={1.5} />;
+  if (look === 'cycle')
+    return <circle r={r - 4} fill="none" stroke="url(#hatch)" strokeWidth={Math.max(3, r / 5)} />;
+  return null;
+}
+
+/** Hatching for broken rules, and arrow heads in every edge colour. */
+function Defs() {
+  return (
+    <defs>
+      <pattern
+        id="hatch"
+        width="6"
+        height="6"
+        patternUnits="userSpaceOnUse"
+        patternTransform="rotate(45)"
+      >
+        <rect width="2.5" height="6" fill="var(--yellow)" />
+      </pattern>
+      {MARKERS.map((c) => (
+        <marker
+          key={c}
+          id={`arrow-${c}`}
+          viewBox="0 0 10 10"
+          refX="8"
+          refY="5"
+          markerUnits="userSpaceOnUse"
+          markerWidth="17"
+          markerHeight="17"
+          orient="auto"
+        >
+          <path d="M0 0.5 10 5 0 9.5z" fill={`var(--${c})`} />
+        </marker>
+      ))}
+    </defs>
+  );
+}
+
+function EdgeStroke({ d, look, arrow }: { d: string; look: EdgeLook; arrow: boolean }) {
+  const { color, width, dash } = EDGE[look];
+  return (
+    <>
+      <path
+        d={d}
+        fill="none"
+        stroke={`var(--${color})`}
+        strokeWidth={width}
+        strokeDasharray={dash}
+        strokeLinecap={look === 'back' ? 'round' : undefined}
+        markerEnd={arrow ? `url(#arrow-${color})` : undefined}
+        className="transition-[stroke,stroke-width] duration-200"
+      />
+      {look === 'cycle' && <path d={d} fill="none" stroke="url(#hatch)" strokeWidth={width} />}
+    </>
+  );
+}
+
+export type LegendItem = { node: NodeLook; name: string } | { edge: EdgeLook; name: string };
+
+/** The key under the picture. Each swatch is drawn the way the canvas draws it. */
+export function Legend({ items, note }: { items: LegendItem[]; note: string }) {
+  return (
+    <ul className="flex flex-wrap gap-x-5 gap-y-1 px-4 pb-3 text-sm lg:px-6">
+      {items.map((item) => (
+        <li key={item.name} className="flex items-center gap-2">
+          {'node' in item ? (
+            <svg viewBox="-12 -12 24 24" className="size-5 shrink-0" aria-hidden>
+              <circle
+                r={10}
+                fill={LOOK[item.node].fill}
+                stroke={LOOK[item.node].stroke}
+                strokeWidth={1.5}
+              />
+              <NodeMarks look={item.node} r={13} />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 32 12" className="h-3 w-8 shrink-0" aria-hidden>
+              <EdgeStroke d="M3 6H29" look={item.edge} arrow={false} />
+            </svg>
+          )}
+          {item.name}
+        </li>
+      ))}
+      <li className="text-muted">{note}</li>
+    </ul>
+  );
+}
 
 /** A point next to a node. Wide text needs more room on the sides than above and below. */
 function around(angle: number, halfWidth: number) {
@@ -56,7 +161,11 @@ function around(angle: number, halfWidth: number) {
 
 export function GraphCanvas({
   doc,
-  step,
+  view: picture,
+  lookNames,
+  labelName,
+  ends,
+  weighted,
   tool,
   selection,
   onSelect,
@@ -157,14 +266,6 @@ export function GraphCanvas({
   };
 
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
-  const lookOf = (id: NodeId): NodeLook =>
-    step.current === id
-      ? 'current'
-      : step.done.includes(id)
-        ? 'done'
-        : step.heap.some((h) => h.v === id)
-          ? 'queued'
-          : 'unseen';
 
   const edgeShape = (e: GraphEdge) => {
     const a = view(byId.get(e.from)!);
@@ -188,11 +289,10 @@ export function GraphCanvas({
     };
   };
 
-  const treeEdges = new Set<string>();
-  for (const [v, u] of Object.entries(step.prev)) {
-    const e = u && findEdge(graph, u, v);
-    if (e) treeEdges.add(edgeId(e));
-  }
+  const guide =
+    picture.guide && byId.has(picture.guide.from) && byId.has(picture.guide.to)
+      ? { a: view(byId.get(picture.guide.from)!), b: view(byId.get(picture.guide.to)!) }
+      : null;
 
   return (
     <svg
@@ -210,23 +310,7 @@ export function GraphCanvas({
         setLink(null);
       }}
     >
-      <defs>
-        {(['muted', 'ink', 'red', 'blue'] as const).map((c) => (
-          <marker
-            key={c}
-            id={`arrow-${c}`}
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerUnits="userSpaceOnUse"
-            markerWidth="17"
-            markerHeight="17"
-            orient="auto"
-          >
-            <path d="M0 0.5 10 5 0 9.5z" fill={`var(--${c})`} />
-          </marker>
-        ))}
-      </defs>
+      <Defs />
       {/* The board. Nodes can't leave it, so its edge is worth showing. */}
       <rect
         x={1}
@@ -243,18 +327,17 @@ export function GraphCanvas({
       {graph.edges.map((e) => {
         const id = edgeId(e);
         const { d, label } = edgeShape(e);
-        const onPath = step.path?.edges.includes(id) ?? false;
-        const looking = step.edge === id;
+        const look = picture.edges[id] ?? 'plain';
+        const looking = look === 'looking';
         const selected =
           selection?.type === 'edge' && selection.from === e.from && selection.to === e.to;
-        const color = onPath || looking ? 'red' : treeEdges.has(id) ? 'blue' : 'muted';
         const select = () => onSelect({ type: 'edge', from: e.from, to: e.to });
         return (
           <g
             key={id}
             role="button"
             tabIndex={0}
-            aria-label={`Edge ${e.from} to ${e.to}, weight ${e.w}`}
+            aria-label={`Edge ${e.from} to ${e.to}${weighted ? `, weight ${e.w}` : ''}`}
             className="group"
             onPointerDown={(ev) => {
               if (tool !== 'move') return;
@@ -268,40 +351,78 @@ export function GraphCanvas({
             }}
           >
             <path d={d} fill="none" stroke="transparent" strokeWidth={22} />
-            <path
-              d={d}
-              fill="none"
-              stroke={`var(--${color})`}
-              strokeWidth={onPath ? 8 : looking ? 6 : treeEdges.has(id) ? 4 : 2}
-              strokeDasharray={looking && !onPath ? '14 7' : undefined}
-              markerEnd={graph.directed ? `url(#arrow-${color})` : undefined}
-              className="transition-[stroke,stroke-width] duration-200"
-            />
-            <g transform={`translate(${label.x} ${label.y})`}>
-              <rect
-                x={-19}
-                y={-15}
-                width={38}
-                height={30}
-                rx={8}
-                fill={looking ? 'var(--red)' : 'var(--stage)'}
+            <EdgeStroke d={d} look={look} arrow={graph.directed} />
+            {weighted ? (
+              <g transform={`translate(${label.x} ${label.y})`}>
+                <rect
+                  x={-19}
+                  y={-15}
+                  width={38}
+                  height={30}
+                  rx={8}
+                  fill={looking ? 'var(--red)' : 'var(--stage)'}
+                  stroke={selected ? 'var(--ink)' : 'transparent'}
+                  strokeWidth={2.5}
+                  className="group-hover:stroke-muted group-focus-visible:stroke-ink"
+                />
+                <text
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize={20}
+                  fontWeight={600}
+                  fill={
+                    looking ? 'var(--on-red)' : look === 'faded' ? 'var(--muted)' : 'var(--ink)'
+                  }
+                >
+                  {formatWeight(e.w)}
+                </text>
+              </g>
+            ) : (
+              // No weight to show, so a small dot marks the edge when it is selected or focused.
+              <circle
+                cx={label.x}
+                cy={label.y}
+                r={9}
+                fill={selected ? 'var(--stage)' : 'transparent'}
                 stroke={selected ? 'var(--ink)' : 'transparent'}
                 strokeWidth={2.5}
                 className="group-hover:stroke-muted group-focus-visible:stroke-ink"
               />
-              <text
-                textAnchor="middle"
-                dominantBaseline="central"
-                fontSize={20}
-                fontWeight={600}
-                fill={looking ? 'var(--on-red)' : 'var(--ink)'}
-              >
-                {formatDistance(e.w)}
-              </text>
-            </g>
+            )}
           </g>
         );
       })}
+
+      {guide && (
+        <g pointerEvents="none">
+          <line
+            x1={guide.a.x}
+            y1={guide.a.y}
+            x2={guide.b.x}
+            y2={guide.b.y}
+            stroke="var(--muted)"
+            strokeWidth={2}
+            strokeDasharray="2 7"
+            strokeLinecap="round"
+          />
+          {picture.guide!.label && (
+            <text
+              x={(guide.a.x + guide.b.x) / 2}
+              y={(guide.a.y + guide.b.y) / 2 - 16}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fontSize={18}
+              fontWeight={600}
+              fill="var(--muted)"
+              stroke="var(--stage)"
+              strokeWidth={6}
+              paintOrder="stroke"
+            >
+              {picture.guide!.label}
+            </text>
+          )}
+        </g>
+      )}
 
       {link && (
         <line
@@ -318,19 +439,15 @@ export function GraphCanvas({
 
       {graph.nodes.map((n) => {
         const p = view(n);
-        const look = lookOf(n.id);
+        const look = picture.nodes[n.id]?.look ?? 'unseen';
+        const d = picture.nodes[n.id]?.label ?? '';
         const { fill, text, stroke } = LOOK[look];
         const selected =
           (selection?.type === 'node' && selection.id === n.id) || link?.from === n.id;
+        const isStart = ends !== 'none' && n.id === from;
+        const isFinish = ends === 'both' && n.id === to;
         const tag =
-          n.id === from && n.id === to
-            ? 'start, finish'
-            : n.id === from
-              ? 'start'
-              : n.id === to
-                ? 'finish'
-                : null;
-        const d = step.dist[n.id];
+          isStart && isFinish ? 'start, finish' : isStart ? 'start' : isFinish ? 'finish' : null;
         const edgeAngles = graph.edges.flatMap((e) => {
           const other = e.from === n.id ? e.to : e.to === n.id ? e.from : null;
           if (!other) return [];
@@ -338,9 +455,12 @@ export function GraphCanvas({
           return [(Math.atan2(o.y - p.y, o.x - p.x) * 180) / Math.PI];
         });
         const distanceAngle = freeAngle(edgeAngles, UP);
-        const distanceAt = around(distanceAngle, 12);
+        const distanceAt = around(distanceAngle, Math.max(12, d.length * 6));
         const tagAt =
-          tag && around(freeAngle([...edgeAngles, distanceAngle], DOWN), tag.length * 5);
+          tag &&
+          around(freeAngle(d ? [...edgeAngles, distanceAngle] : edgeAngles, DOWN), tag.length * 5);
+        const said =
+          d === '' ? '' : `, ${labelName} ${d === '∞' ? 'unknown' : d.replace('−', '-')}`;
         return (
           <g
             key={n.id}
@@ -348,7 +468,7 @@ export function GraphCanvas({
             transform={`translate(${p.x} ${p.y})`}
             role="button"
             tabIndex={0}
-            aria-label={`Node ${n.id}${tag ? `, ${tag}` : ''}, distance ${d === Infinity ? 'unknown' : d}, ${LOOK_NAME[look]}`}
+            aria-label={`Node ${n.id}${tag ? `, ${tag}` : ''}${said}, ${lookNames[look]}`}
             className="group touch-none"
             onPointerDown={(e) => onNodeDown(e, n)}
             onKeyDown={(e) => onNodeKey(e, n)}
@@ -360,7 +480,7 @@ export function GraphCanvas({
               strokeWidth={2.5}
               className="group-hover:stroke-muted group-focus-visible:stroke-ink"
             />
-            {/* Finished nodes get a second ring, heap nodes a dashed one. */}
+            {/* Finished nodes get a second ring, queued nodes a dashed one, broken ones hatching. */}
             <circle
               r={R}
               fill={fill}
@@ -368,10 +488,7 @@ export function GraphCanvas({
               strokeWidth={2.5}
               className="transition-[fill,stroke] duration-200"
             />
-            {look === 'queued' && (
-              <circle r={R - 5} fill="none" stroke={text} strokeWidth={1.5} strokeDasharray="4 4" />
-            )}
-            {look === 'done' && <circle r={R - 5} fill="none" stroke={text} strokeWidth={1.5} />}
+            <NodeMarks look={look} r={R} />
             <text
               textAnchor="middle"
               dominantBaseline="central"
@@ -381,24 +498,26 @@ export function GraphCanvas({
             >
               {n.id}
             </text>
-            <g transform={`translate(${distanceAt.x} ${distanceAt.y})`} pointerEvents="none">
-              <motion.text
-                key={formatDistance(d)}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                textAnchor="middle"
-                dominantBaseline="central"
-                fontSize={22}
-                fontWeight={700}
-                fill={d === Infinity ? 'var(--muted)' : 'var(--ink)'}
-                stroke="var(--stage)"
-                strokeWidth={6}
-                paintOrder="stroke"
-              >
-                {formatDistance(d)}
-              </motion.text>
-            </g>
+            {d && (
+              <g transform={`translate(${distanceAt.x} ${distanceAt.y})`} pointerEvents="none">
+                <motion.text
+                  key={d}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize={22}
+                  fontWeight={700}
+                  fill={d === '∞' ? 'var(--muted)' : 'var(--ink)'}
+                  stroke="var(--stage)"
+                  strokeWidth={6}
+                  paintOrder="stroke"
+                >
+                  {d}
+                </motion.text>
+              </g>
+            )}
             {tagAt && (
               <text
                 x={tagAt.x}

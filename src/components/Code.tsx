@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 const KEYWORDS =
-  /\b(def|while|if|in|continue|break|for|return|and|inf|set|bool|auto|size_t|ptrdiff_t|void|true|false)\b/g;
+  /\b(def|class|struct|while|if|elif|else|in|is|not|or|and|continue|break|for|return|lambda|None|True|False|inf|set|bool|auto|const|int|double|size_t|ptrdiff_t|uint64_t|uint32_t|void|true|false|nullptr|template|typename|using)\b/g;
 
 function highlight(line: string): ReactNode {
   const comment = line.search(/\/\/|#/);

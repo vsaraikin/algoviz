@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { nextInstruction, type QueueState, type QueueVariant } from '@/engine/queue';
 import { cn } from '@/lib/utils';
 import { threadColor } from './threadColors';
@@ -29,6 +30,47 @@ export function ThreadCard({ variant, state, thread, justRan, disabled, onRun }:
   const { pos } = state.threads[thread];
   const next = nextInstruction(variant, state, thread);
   return (
+    <ThreadButton
+      name={name}
+      role={role}
+      thread={thread}
+      label={next.label}
+      detail={
+        pos === null ? 'holds no index' : `holds index ${pos}, cell ${pos % variant.capacity}`
+      }
+      justRan={justRan}
+      disabled={disabled}
+      onRun={onRun}
+    />
+  );
+}
+
+interface ButtonProps {
+  name: string;
+  role: string;
+  /** Zero-based. The key that runs it is one more. */
+  thread: number;
+  /** What the thread will do next. */
+  label: string;
+  /** What the thread holds privately. */
+  detail: ReactNode;
+  justRan: boolean;
+  disabled: boolean;
+  onRun: () => void;
+}
+
+/** The card itself, for any concurrency page: name, next operation, private state. */
+export function ThreadButton({
+  name,
+  role,
+  thread,
+  label,
+  detail,
+  justRan,
+  disabled,
+  onRun,
+}: ButtonProps) {
+  return (
     <button
       type="button"
       onClick={onRun}
@@ -48,11 +90,9 @@ export function ThreadCard({ variant, state, thread, justRan, disabled, onRun }:
       </span>
       <span className="mt-2 block min-h-10 text-sm leading-tight font-semibold">
         <span className="sr-only">Run next: </span>
-        {next.label}
+        {label}
       </span>
-      <span className="block text-xs text-muted">
-        {pos === null ? 'holds no index' : `holds index ${pos}, cell ${pos % variant.capacity}`}
-      </span>
+      <span className="block text-xs text-muted">{detail}</span>
     </button>
   );
 }

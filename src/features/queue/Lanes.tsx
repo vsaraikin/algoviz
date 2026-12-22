@@ -1,15 +1,18 @@
 import { useEffect, useRef } from 'react';
-import type { OpKind, QueueStep, QueueVariant } from '@/engine/queue';
+import type { OpKind } from '@/engine/queue';
 import { OpMark } from './OpMark';
 import { OP_NAMES } from './opNames';
 import { ThreadChip } from './ThreadCard';
 import { threadColor } from './threadColors';
 
+/** Only what the timeline needs, so any concurrency page can use it. */
 interface Props {
-  variant: QueueVariant;
-  steps: QueueStep[];
+  variant: { threads: readonly { name: string }[] };
+  steps: readonly { thread: number | null; kind: OpKind | 'init' }[];
   index: number;
   onSeek: (index: number) => void;
+  /** What each mark means on this page. The queue's names by default. */
+  opNames?: Partial<Record<OpKind, string>>;
 }
 
 const COL = 24;
@@ -18,7 +21,8 @@ const COL = 24;
  * The run as one lane per thread, time going right. It shows who ran when,
  * which is the whole story of a concurrent bug, and doubles as the scrubber.
  */
-export function Lanes({ variant, steps, index, onSeek }: Props) {
+export function Lanes({ variant, steps, index, onSeek, opNames }: Props) {
+  const names = { ...OP_NAMES, ...opNames };
   const box = useRef<HTMLDivElement>(null);
   const width = steps.length * COL;
 
@@ -53,7 +57,7 @@ export function Lanes({ variant, steps, index, onSeek }: Props) {
         aria-valuemin={0}
         aria-valuemax={steps.length - 1}
         aria-valuenow={index}
-        aria-valuetext={`Step ${index}${steps[index].thread === null ? '' : `, ${variant.threads[steps[index].thread].name} ${OP_NAMES[steps[index].kind as OpKind]}`}`}
+        aria-valuetext={`Step ${index}${steps[index].thread === null ? '' : `, ${variant.threads[steps[index].thread].name} ${names[steps[index].kind as OpKind]}`}`}
         className="relative flex-1 cursor-pointer overflow-x-auto overflow-y-hidden rounded-md bg-raised"
         onPointerDown={(e) => {
           if (e.pointerType === 'mouse') e.currentTarget.setPointerCapture(e.pointerId);
@@ -80,7 +84,7 @@ export function Lanes({ variant, steps, index, onSeek }: Props) {
               s.thread !== null && (
                 <div
                   key={i}
-                  title={`${variant.threads[s.thread].name} ${OP_NAMES[s.kind as OpKind]}`}
+                  title={`${variant.threads[s.thread].name} ${names[s.kind as OpKind]}`}
                   className="absolute grid size-6 place-items-center"
                   style={{ left: i * COL, top: s.thread * 24, opacity: i > index ? 0.4 : 1 }}
                 >

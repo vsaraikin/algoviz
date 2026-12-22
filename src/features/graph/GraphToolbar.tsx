@@ -1,12 +1,29 @@
-import { CirclePlus, Flag, MousePointer2, Play, Redo2, Spline, Trash2, Undo2 } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  CirclePlus,
+  Flag,
+  MousePointer2,
+  Play,
+  Redo2,
+  Spline,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tip } from '@/components/ui/tooltip';
 import { findEdge, MAX_NODES, MAX_WEIGHT } from '@/engine/graph/types';
-import type { Editor, EditorAction } from './editor';
+import { lockedEnds, type Editor, type EditorAction } from './editor';
 import type { Selection, Tool } from './GraphCanvas';
+import type { Ends } from './view';
+
+/** Whether a page lets the user choose arrows, or needs one kind of edge. */
+export type EdgeRule = 'any' | 'directed' | 'undirected';
 
 interface Props {
   editor: Editor;
+  ends?: Ends;
+  weighted?: boolean;
+  edgeRule?: EdgeRule;
   tool: Tool;
   selection: Selection;
   onTool: (t: Tool) => void;
@@ -29,6 +46,9 @@ const HINTS: Record<Tool, string> = {
 
 export function GraphToolbar({
   editor,
+  ends = 'both',
+  weighted = true,
+  edgeRule = 'any',
   tool,
   selection,
   onTool,
@@ -40,7 +60,8 @@ export function GraphToolbar({
   const edge =
     selection?.type === 'edge' ? findEdge(graph, selection.from, selection.to) : undefined;
   const node = selection?.type === 'node' ? selection.id : null;
-  const isEnd = node !== null && (node === from || node === to);
+  const isEnd = node !== null && lockedEnds(editor.present, ends).includes(node);
+  const reversible = edge && graph.directed && !findEdge(graph, edge.to, edge.from);
 
   return (
     <div className="border-b border-line px-4 py-2 lg:px-6">
@@ -58,15 +79,21 @@ export function GraphToolbar({
             </Button>
           </Tip>
         ))}
-        <label className="flex h-8 items-center gap-2 px-2.5 text-[0.8125rem] font-medium">
-          <input
-            type="checkbox"
-            className="size-4 accent-ink"
-            checked={graph.directed}
-            onChange={(e) => dispatch({ type: 'set-directed', directed: e.target.checked })}
-          />
-          One-way edges
-        </label>
+        {edgeRule === 'any' ? (
+          <label className="flex h-8 items-center gap-2 px-2.5 text-[0.8125rem] font-medium">
+            <input
+              type="checkbox"
+              className="size-4 accent-ink"
+              checked={graph.directed}
+              onChange={(e) => dispatch({ type: 'set-directed', directed: e.target.checked })}
+            />
+            One-way edges
+          </label>
+        ) : (
+          <span className="flex h-8 items-center px-2.5 text-[0.8125rem] text-muted">
+            {edgeRule === 'directed' ? 'Edges are one-way here' : 'Edges are two-way here'}
+          </span>
+        )}
         <div className="ml-auto flex gap-1">
           <Tip label="Undo" keys="⌘Z">
             <Button
@@ -98,21 +125,25 @@ export function GraphToolbar({
         {node ? (
           <>
             <span className="font-semibold">Node {node}</span>
-            <Button
-              size="sm"
-              disabled={node === from}
-              onClick={() => dispatch({ type: 'set-start', id: node })}
-            >
-              <Play /> Start here
-            </Button>
-            <Button
-              size="sm"
-              disabled={node === to}
-              onClick={() => dispatch({ type: 'set-finish', id: node })}
-            >
-              <Flag /> Finish here
-            </Button>
-            <Button size="sm" disabled={isEnd} onClick={onDelete}>
+            {ends !== 'none' && (
+              <Button
+                size="sm"
+                disabled={node === from}
+                onClick={() => dispatch({ type: 'set-start', id: node })}
+              >
+                <Play /> Start here
+              </Button>
+            )}
+            {ends === 'both' && (
+              <Button
+                size="sm"
+                disabled={node === to}
+                onClick={() => dispatch({ type: 'set-finish', id: node })}
+              >
+                <Flag /> Finish here
+              </Button>
+            )}
+            <Button size="sm" disabled={isEnd || graph.nodes.length < 2} onClick={onDelete}>
               <Trash2 /> Delete
             </Button>
             {isEnd && (
@@ -126,29 +157,40 @@ export function GraphToolbar({
             <span className="font-semibold">
               Edge {edge.from} {graph.directed ? '→' : '–'} {edge.to}
             </span>
-            <label className="flex items-center gap-2">
-              Weight
-              <input
-                // A new edge starts with its weight ready to be typed over.
-                key={`${edge.from}${edge.to}`}
-                autoFocus
-                // Shows the weight really in use after 150, 2.5 or an empty field.
-                onBlur={(e) => {
-                  e.target.value = String(edge.w);
-                }}
-                onFocus={(e) => e.target.select()}
-                type="number"
-                min={-MAX_WEIGHT}
-                max={MAX_WEIGHT}
-                defaultValue={edge.w}
-                onChange={(e) => {
-                  const w = e.target.valueAsNumber;
-                  if (!Number.isNaN(w))
-                    dispatch({ type: 'set-weight', from: edge.from, to: edge.to, w });
-                }}
-                className="h-8 w-20 rounded-md border border-muted bg-raised px-2 tabular-nums hover:border-ink"
-              />
-            </label>
+            {weighted && (
+              <label className="flex items-center gap-2">
+                Weight
+                <input
+                  // A new edge starts with its weight ready to be typed over.
+                  key={`${edge.from}${edge.to}`}
+                  autoFocus
+                  // Shows the weight really in use after 150, 2.5 or an empty field.
+                  onBlur={(e) => {
+                    e.target.value = String(edge.w);
+                  }}
+                  onFocus={(e) => e.target.select()}
+                  type="number"
+                  min={-MAX_WEIGHT}
+                  max={MAX_WEIGHT}
+                  defaultValue={edge.w}
+                  onChange={(e) => {
+                    const w = e.target.valueAsNumber;
+                    if (!Number.isNaN(w))
+                      dispatch({ type: 'set-weight', from: edge.from, to: edge.to, w });
+                  }}
+                  className="h-8 w-20 rounded-md border border-muted bg-raised px-2 tabular-nums hover:border-ink"
+                />
+              </label>
+            )}
+            {graph.directed && (
+              <Button
+                size="sm"
+                disabled={!reversible}
+                onClick={() => dispatch({ type: 'reverse-edge', from: edge.from, to: edge.to })}
+              >
+                <ArrowLeftRight /> Turn around
+              </Button>
+            )}
             <Button size="sm" onClick={onDelete}>
               <Trash2 /> Delete
             </Button>

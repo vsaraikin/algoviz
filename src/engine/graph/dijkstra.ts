@@ -49,7 +49,7 @@ export interface DijkstraStep {
 const byDistance = (a: HeapEntry, b: HeapEntry) => a.d - b.d || a.v.localeCompare(b.v);
 
 /** Drops nodes with no way to `finish`. A negative loop there can't change the answer. */
-function onlyLeadingTo(g: Graph, finish: NodeId): Graph {
+export function onlyLeadingTo(g: Graph, finish: NodeId): Graph {
   const keep = new Set([finish]);
   const queue = [finish];
   for (let v = queue.pop(); v !== undefined; v = queue.pop()) {
